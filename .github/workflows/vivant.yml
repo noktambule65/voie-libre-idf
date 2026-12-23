@@ -1,0 +1,30 @@
+# GitHub met en pause les tâches programmées d'un dépôt public après 60 jours sans activité.
+# Le 1er de chaque mois, cette tâche enregistre la date du jour dans « vivant.txt » (un vrai enregistrement dans le
+# dépôt) et réactive « Horaires RER et Transilien » si elle avait été mise en pause. Rien d'autre n'est touché.
+name: Garder le dépôt actif
+on:
+  schedule:
+    - cron: "37 9 1 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  vivant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enregistrer la date du jour
+        run: |
+          echo "Dépôt gardé actif automatiquement (tâche « Garder le dépôt actif »). Dernier passage : $(date -u +%Y-%m-%d)" > vivant.txt
+          git config user.name "voie-libre-idf"
+          git config user.email "actions@users.noreply.github.com"
+          git add vivant.txt
+          git commit -m "Dépôt gardé actif ($(date -u +%Y-%m-%d))" || echo "rien à enregistrer"
+          git push
+      - name: Réactiver les horaires RER et Transilien
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/nuit.yml/enable" || true

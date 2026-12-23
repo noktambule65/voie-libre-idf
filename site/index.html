@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Voie libre · RER et Transilien · contrôle des données</title>
+<style>
+:root{--fond:#F3F5F8;--carte:#fff;--texte:#14243A;--doux:#5B6878;--trait:#DDE3EA;--bleu:#0B3D7A;--accent:#2F5FA8}
+@media (prefers-color-scheme:dark){:root{--fond:#0F151D;--carte:#18212C;--texte:#E6EAF0;--doux:#9AA6B5;--trait:#2A3542;--bleu:#1E4E8C;--accent:#8AB4F8}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fond);color:var(--texte)}
+header{background:var(--bleu);color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:19px}
+header p{margin:4px 0 0;font-size:13px;opacity:.85}
+main{max-width:720px;margin:0 auto;padding:12px}
+section{background:var(--carte);border:1px solid var(--trait);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{margin:0 0 10px;font-size:17px}
+.ligne{display:flex;gap:8px;flex-wrap:wrap}
+input,select,button{font:inherit;color:inherit;background:var(--fond);border:1px solid var(--trait);border-radius:10px;padding:9px 10px;min-height:44px}
+input{flex:1 1 160px}
+button{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+@media (prefers-color-scheme:dark){button{color:#0F151D}}
+.sugg{margin:6px 0 0;padding:0;list-style:none}
+.sugg li{padding:8px 4px;border-bottom:1px solid var(--trait)}
+.etat{font-size:14px;color:var(--doux)}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px}
+th{text-align:left;font-size:12px;color:var(--doux);font-weight:600;border-bottom:1px solid var(--trait);padding:6px 4px}
+td{padding:8px 4px;border-bottom:1px solid var(--trait);vertical-align:middle}
+td.h{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.n{font-variant-numeric:tabular-nums}
+.p{font-size:12px;color:var(--doux)}
+.vide{color:var(--doux);font-size:14px}
+footer{font-size:12px;color:var(--doux);text-align:center;padding:4px 12px 24px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Voie libre · RER et Transilien</h1>
+  <p id="etat">Chargement…</p>
+</header>
+<main>
+  <section>
+    <h2>Passages prévus dans une gare</h2>
+    <div class="ligne"><input id="gare" placeholder="Nom de la gare" autocomplete="off"><select id="jourG"></select></div>
+    <ul class="sugg" id="sugg"></ul>
+    <div id="resG"></div>
+  </section>
+  <section>
+    <h2>Arrêts d'un train</h2>
+    <div class="ligne"><input id="train" autocapitalize="characters" placeholder="Numéro ou mission (KANE18)"><select id="jourT"></select><button id="voirT">Voir</button></div>
+    <div id="resT"></div>
+  </section>
+</main>
+<footer>Horaires prévus SNCF (lignes Transilien et RER), licence ODbL. Page de contrôle, sans rapport avec l'appli publiée.</footer>
+<script>
+const $=id=>document.getElementById(id);
+let GARES={}, ETAT=null;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nom=u=>GARES[u]||u;
+const quand=t=>{const m=String(t||'').match(/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/);return m?`${m[3]}/${m[2]} à ${m[4]}`:'—';};
+const hh=t=>{const [h,m]=t.split(':').map(Number);return String(h%24).padStart(2,'0')+':'+String(m).padStart(2,'0')+(h>=24?' (+1)':'');};
+const jourTxt=d=>{try{return new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long'}).format(new Date(d+'T12:00'));}catch(e){return d;}};
+const auj=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+async function json(u){const r=await fetch(u,{cache:'no-cache'});if(!r.ok)throw new Error(r.status);return r.json();}
+// les jours publiés, aujourd'hui choisi d'office
+function remplirJours(sel){
+  const D=(ETAT&&ETAT.dates)||[], a=auj();
+  sel.innerHTML=D.map(d=>`<option value="${d}"${d===a?' selected':''}>${esc(jourTxt(d))}</option>`).join('');
+}
+async function voirGare(u){
+  $('gare').value=nom(u); $('sugg').innerHTML=''; $('resG').innerHTML='<p class="vide">Chargement…</p>';
+  try{
+    const g=await json('g/'+u+'.json'), d=$('jourG').value, L=(g.p||{})[d]||[], N=g.g||{};
+    const nm=x=>N[x]||nom(x);
+    // [arrivée, départ, numéro, origine, terminus, type, mission] : arrivée vide à l'origine, départ vide au terminus
+    const lignes=L.map(([a,dep,num,o,t,c,m])=>`<tr><td class="h">${dep?hh(dep):hh(a)}</td><td class="n">${esc(c||'')} ${esc(num)}${m?`<div class="p">${esc(m)}</div>`:''}</td><td>${dep?esc(nm(t)):'<span class="p">arrivée de </span>'+esc(nm(o))}</td></tr>`).join('');
+    $('resG').innerHTML=`<p class="etat">${L.length} passage${L.length>1?'s':''} prévu${L.length>1?'s':''} (code ${esc(u)}).</p>`+
+      (L.length?`<table><tr><th>Heure</th><th>Train</th><th>Vers / de</th></tr>${lignes}</table>`:'<p class="vide">Aucun passage prévu ce jour-là.</p>');
+    try{localStorage.setItem('vli-gare',u);}catch(e){}
+  }catch(e){ $('resG').innerHTML='<p class="vide">Pas de données pour cette gare.</p>'; }
+}
+$('gare').addEventListener('input',()=>{
+  const q=$('gare').value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  if(q.length<2){$('sugg').innerHTML='';return;}
+  const r=Object.entries(GARES).filter(([u,n])=>n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(q)).slice(0,8);
+  $('sugg').innerHTML=r.map(([u,n])=>`<li data-u="${u}">${esc(n)} <span class="p">${esc(u)}</span></li>`).join('');
+});
+$('sugg').addEventListener('click',e=>{const li=e.target.closest('li');if(li)voirGare(li.dataset.u);});
+$('jourG').addEventListener('change',()=>{let u='';try{u=localStorage.getItem('vli-gare')||'';}catch(e){} if(u)voirGare(u);});
+async function voirTrain(){
+  let n=$('train').value.trim().toUpperCase().replace(/\s+/g,''); const d=$('jourT').value; if(!n){return;}
+  if(/^\d+$/.test(n)) n=String(+n);
+  $('resT').innerHTML='<p class="vide">Chargement…</p>';
+  try{
+    const g=await json('t/'+d+'/'+(n.length>2?n.slice(0,-2):'0')+'.json'), T=(g.n||{})[n], N=g.g||{};
+    if(!T) throw 0;
+    const ty=(g.p||{})[n]||'', m=(g.m||{})[n]||'';
+    $('resT').innerHTML=`<p class="etat">${esc(ty)}${m?' · mission '+esc(m):''}</p>`+T.map(L=>`<table><tr><th>Gare</th><th>Arrivée</th><th>Départ</th></tr>${L.map(([u,a,dep],i)=>`<tr><td>${esc(N[u]||nom(u))}</td><td class="h">${i?hh(a):''}</td><td class="h">${i<L.length-1?hh(dep):''}</td></tr>`).join('')}</table>`).join('');
+  }catch(e){ $('resT').innerHTML='<p class="vide">Train absent des horaires prévus ce jour-là.</p>'; }
+}
+$('voirT').addEventListener('click',voirTrain);
+$('train').addEventListener('keydown',e=>{if(e.key==='Enter')voirTrain();});
+(async()=>{
+  try{
+    [ETAT,GARES]=await Promise.all([json('etat.json'),json('gares.json')]);
+    const sc=(ETAT.sans_code||[]).length;
+    $('etat').textContent=`Publié le ${quand(ETAT.publie)} · ${ETAT.trains} trains et cars aujourd'hui · ${ETAT.gares} codes de gares`+(sc?` · ${sc} arrêt${sc>1?'s':''} sans code UIC`:'');
+    remplirJours($('jourG')); remplirJours($('jourT'));
+    let u='87758607'; try{u=localStorage.getItem('vli-gare')||u;}catch(e){}
+    voirGare(u);
+  }catch(e){ $('etat').textContent='Données indisponibles pour le moment.'; }
+})();
+</script>
+</body>
+</html>
