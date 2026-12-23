@@ -155,17 +155,33 @@ def horaires(dates):
         if r["trip_id"] in trajets:
             pas[r["trip_id"]].append((int(r["stop_sequence"]), r["stop_id"], r["arrival_time"][:5], r["departure_time"][:5]))
 
-    codes_de, sans_code = {}, Counter()
-    def codes(sid):
-        """Codes UIC d'un arrêt, le plus courant d'abord ; à défaut « I » + identifiant Île-de-France Mobilités."""
-        if sid in codes_de: return codes_de[sid]
+    sans_code = Counter()
+    def poids(sid):
+        """Codes UIC d'un arrêt avec leur nombre de lignes dans la table ; à défaut « I » + identifiant Île-de-France Mobilités."""
         m1, m2 = re.fullmatch(r"IDFM:monomodalStopPlace:(\d+)", sid), re.fullmatch(r"IDFM:(\d+)", sid)
         cl = (["z:" + m1.group(1)] if m1 else []) + (["q:" + m2.group(1), "z:" + m2.group(1)] if m2 else []) + ["q:" + q for q in quais.get(sid, [])]
         c = next((zone[k] for k in cl if zone.get(k)), None)
-        if c: res = [u for u, _ in c.most_common()]
-        else:
-            res = ["I" + (re.findall(r"\d+", sid) or ["0"])[-1]]; sans_code[arrets.get(sid, {}).get("stop_name", sid)] += 1
-        codes_de[sid] = res; return res
+        if c: return Counter(c)
+        sans_code[arrets.get(sid, {}).get("stop_name", sid)] += 1
+        return Counter({"I" + (re.findall(r"\d+", sid) or ["0"])[-1]: 1})
+    # une gare à plusieurs codes (Gare du Nord et Paris Gare du Nord, Gare de Lyon et son hall 2, La Défense…) : tous les
+    # codes des arrêts des trains d'une même gare du fichier (« parent_station ») vont ensemble ; le plus courant sert dans
+    # les arrêts des trains, les autres en sont les alias (« a » des fichiers de trains). Les arrêts de car restent à part.
+    gare_de, codes_gare, poids_de = {}, defaultdict(Counter), {}
+    for tid, (num, hs, rid, ds) in trajets.items():
+        for _, sid, _, _ in pas.get(tid, []):
+            if sid in poids_de: continue
+            poids_de[sid] = poids(sid)
+            if not lignes[rid][1]:
+                gare_de[sid] = arrets.get(sid, {}).get("parent_station") or sid
+                codes_gare[gare_de[sid]].update(poids_de[sid])
+    codes_de = {}
+    def codes(sid):
+        """Codes UIC d'un arrêt (ceux de toute sa gare), le principal d'abord."""
+        if sid not in codes_de:
+            c = codes_gare[gare_de[sid]] if sid in gare_de else poids_de.get(sid) or poids(sid)
+            codes_de[sid] = [u for u, _ in sorted(c.items(), key=lambda x: (-x[1], x[0]))]
+        return codes_de[sid]
 
     par_date = defaultdict(lambda: defaultdict(list))   # date → numéro → [[ [code, arrivée, départ], … ]]
     infos = {}                                           # numéro → (type, car ?, mission)
