@@ -19,7 +19,8 @@ Publié pour la veille (trains après minuit), aujourd'hui et les 7 jours suivan
   t/<date>/<numéro sans ses 2 derniers chiffres>.json : arrêts des trains de ce groupe
      {"v":2, "n":{numéro:[[[code, arrivée, départ], …], …]}, "c":[numéros des cars], "p":{numéro: type},
       "m":{numéro: mission}, "g":{code: nom}, "r":[simples arrêts de car], "a":{autre code: code des arrêts}}
-     un train à deux numéros (« 128620-128621 ») figure sous ses deux numéros et sous le numéro double.
+     un train à deux numéros (« 128620-128621 ») figure sous ses deux numéros et sous le numéro double (dans le
+     fichier de son premier numéro).
   gares.json : nom de chaque code ; trafic.json : nombre moyen de trains par jour à chaque code ;
   etat.json : état de la publication (avec les arrêts restés sans code UIC, s'il y en a).
 
@@ -76,7 +77,9 @@ def numero(n):
 
 
 def cle_fichier(num):
-    """Fichier d'un train : numéro sans ses deux derniers caractères (152418 → 1524, KANE18 → KANE)."""
+    """Fichier d'un train : numéro sans ses deux derniers caractères (152418 → 1524, KANE18 → KANE) ; un numéro double
+    va avec son premier numéro (128620-128621 → 1286)."""
+    num = num.split("-")[0]
     return num[:-2] if len(num) > 2 else "0"
 
 
