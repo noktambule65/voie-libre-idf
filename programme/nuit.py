@@ -13,8 +13,8 @@ Publié pour la veille (trains après minuit), aujourd'hui et les 7 jours suivan
   g/<code UIC>.json : passages prévus dans la gare
      {"v":2, "maj":date, "p":{date:[[arrivée, départ, numéro, origine, terminus, type, mission], …]}, "g":{code: nom}}
      arrivée vide à l'origine, départ vide au terminus ; heures au-delà de 24:00 après minuit ; type « RER B »,
-     « Transilien L », « Car RER D »… ; mission : code à 4 lettres des affichages en gare (vide pour les RER A et B,
-     dont le numéro est déjà le code de mission, comme KANE18, et pour les cars). Une gare à plusieurs codes
+     « Ligne L » (lignes Transilien), « Car RER D »… ; mission : code à 4 lettres des affichages en gare (vide pour
+     les RER A et B, dont le numéro est déjà le code de mission, comme KANE18, et pour les cars). Une gare à plusieurs codes
      (Gare du Nord, Gare de Lyon, La Défense…) a le même fichier sous chacun de ses codes.
   t/<date>/<numéro sans ses 2 derniers chiffres>.json : arrêts des trains de ce groupe
      {"v":2, "n":{numéro:[[[code, arrivée, départ], …], …]}, "c":[numéros des cars], "p":{numéro: type},
@@ -126,7 +126,7 @@ def horaires(dates):
     for r in lire("routes.txt"):
         ag, court, ty = agences.get(r.get("agency_id", ""), ""), (r.get("route_short_name") or "").strip(), (r.get("route_type") or "").strip()
         if ag == "TER" or court == "TER": continue                       # déjà dans voie-libre-donnees
-        lib = (f"RER {court}" if ag == "RER" else f"Transilien {court}") if court else "Transilien"
+        lib = (f"RER {court}" if ag == "RER" else f"Ligne {court}") if court else "Transilien"
         lignes[r["route_id"]] = ("Car " + lib if ty == "3" else lib, ty == "3")
     quais = defaultdict(list)                                           # arrêt → quais (codes complémentaires)
     for r in lire("object_codes_extension.txt"):
