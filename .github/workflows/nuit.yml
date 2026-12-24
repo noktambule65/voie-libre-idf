@@ -1,54 +1,70 @@
-# Chaque nuit : prépare les horaires prévus des RER et Transilien (de la veille à J+7) et les publie sur la branche
-# « pages », servie par GitHub Pages et lue par Voie libre (en plus des trains et cars TER de voie-libre-donnees).
-# Rattrapages : trois essais de plus dans la nuit, puis trois dans la journée ; chacun s'arrête aussitôt si la
-# publication du jour est déjà faite. En cas d'échec, un nouvel essai 5 minutes plus tard dans la même tâche.
+# Chaque soir et chaque nuit : prépare les horaires prévus des RER et Transilien (de la veille à J+7) et les publie sur
+# la branche « pages », servie par GitHub Pages et lue par Voie libre (en plus des trains et cars TER de
+# voie-libre-donnees). Le fichier Transilien de la SNCF ne change qu'une fois par semaine : le jour est publié dès le
+# premier passage après minuit ; si le fichier change dans la journée, le passage suivant republie. Garde-fou : un
+# fichier dont les jours à venir sont presque vides ou amputés n'est jamais publié (la publication précédente reste
+# en ligne). En cas d'échec, un nouvel essai 5 minutes plus tard dans la même tâche.
 name: Horaires RER et Transilien
 on:
   schedule:
-    - cron: "43 2 * * *"    # 3 h 43 en hiver, 4 h 43 en été (heure de Paris)
-    - cron: "43 3 * * *"    # rattrapages
+    # GitHub lance en ce moment ses tâches programmées avec 5 h 40 à 7 h 30 de retard : les passages du soir partent
+    # donc vers 4 h - 6 h du matin. S'il redevient ponctuel, ils tombent avant minuit et ne font rien (publication du
+    # jour déjà faite) : les passages de la nuit et de la journée reprennent alors la main.
+    - cron: "33 21 * * *"   # 22 h 33 en hiver, 23 h 33 en été (heure de Paris)
+    - cron: "33 22 * * *"   # 23 h 33 en hiver, 0 h 33 en été
+    - cron: "43 2 * * *"    # 3 h 43 en hiver, 4 h 43 en été, puis rattrapages
+    - cron: "43 3 * * *"
     - cron: "43 4 * * *"
     - cron: "43 5 * * *"
-    - cron: "37 8 * * *"    # rattrapages de jour (GitHub retarde parfois de plusieurs heures les tâches de nuit) :
-    - cron: "37 11 * * *"   # 9 h 37, 12 h 37 et 15 h 37 en hiver ; rien à faire si la nuit a déjà publié
+    - cron: "37 8 * * *"    # rattrapages de jour : 9 h 37, 12 h 37 et 15 h 37 en hiver
+    - cron: "37 11 * * *"
     - cron: "37 14 * * *"
   workflow_dispatch:
     inputs:
       forcer:
-        description: "Republier même si c'est déjà fait aujourd'hui"
+        description: "Publier tout de suite, même si c'est déjà fait aujourd'hui (sans contrôle)"
         type: boolean
         default: true
+      essai:
+        description: "Essai sans publier : télécharger, préparer et contrôler, puis s'arrêter"
+        type: boolean
+        default: false
 permissions:
   contents: write
   actions: write
+# un passage à la fois : des passages retardés par GitHub peuvent arriver ensemble
+concurrency:
+  group: nuit
+  cancel-in-progress: false
 jobs:
   nuit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      VLI_ETAT: /tmp/voie-libre-idf
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Déjà publié aujourd'hui ?
-        id: deja
+      # état de la publication en ligne (empreinte du fichier Transilien utilisé, trains par jour…), lu par le programme,
+      # qui décide : publier le jour, republier si le fichier a changé, ou ne rien faire
+      - name: État de la publication en ligne
         run: |
-          auj=$(TZ=Europe/Paris date +%F)
-          if [ "${{ inputs.forcer }}" != "true" ] && git fetch -q --depth=1 origin pages 2>/dev/null \
-             && git show FETCH_HEAD:etat.json 2>/dev/null | grep -q "\"publie\":\"$auj"; then
-            echo "fait=1" >> "$GITHUB_OUTPUT"; echo "Publication du $auj déjà faite : rien à refaire."
-          else
-            echo "Publication du $auj à faire."
-          fi
+          mkdir -p "$VLI_ETAT"; p="$VLI_ETAT/precedent.json"
+          { git fetch -q --depth=1 origin pages && git show FETCH_HEAD:etat.json > "$p"; } 2>/dev/null || rm -f "$p"
+          if [ -f "$p" ]; then echo "Publication en ligne : $(grep -o '"publie":"[^"]*"' "$p")"; else echo "Pas de publication en ligne."; fi
       - name: Préparation et publication
-        if: steps.deja.outputs.fait != '1'
+        id: publi
+        env:
+          VLI_FORCER: ${{ inputs.essai != true && inputs.forcer || false }}
         run: |
           cd programme
-          python3 nuit.py || { echo "Échec : nouvel essai dans 5 minutes"; sleep 300; python3 nuit.py; }
+          o=""; if [ "${{ inputs.essai }}" = "true" ]; then o="--sans-publier"; fi
+          python3 nuit.py $o || { echo "Échec : nouvel essai dans 5 minutes"; sleep 300; python3 nuit.py $o; }
       # Surveillance extérieure (Healthchecks.io, contrôle à part de celui des trains et cars TER) : signale que la
-      # publication du jour existe ; sans signal pendant 2 jours, Healthchecks.io prévient par courriel.
-      # Accepte l'adresse web (https://hc-ping.com/…) ou la variante courriel (…@hc-ping.com) ; rien sans le secret.
+      # publication du jour existe (pas pendant un essai) ; sans signal pendant 2 jours, Healthchecks.io prévient par
+      # courriel. Accepte l'adresse web (https://hc-ping.com/…) ou la variante courriel (…@hc-ping.com) ; rien sans le secret.
       - name: Signaler la publication à la surveillance
-        if: success()
+        if: success() && (steps.publi.outputs.etat == 'publie' || steps.publi.outputs.etat == 'rien')
         env:
           HC: ${{ secrets.HC_PING_URL }}
         run: |

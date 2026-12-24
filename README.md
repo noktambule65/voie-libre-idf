@@ -5,7 +5,14 @@ remplacement, préparés chaque nuit pour l'appli Voie libre. Ils complètent le
 dépôt `voie-libre-donnees`. Même format de fichiers, mêmes codes de gares (codes UIC à 8 chiffres).
 
 - **Sources** : SNCF, « Horaires des lignes Transilien » (GTFS) et sa table de transcodification des arrêts, licence ODbL.
-- **Programme** : `programme/nuit.py`, lancé par la tâche « Horaires RER et Transilien » (`.github/workflows/nuit.yml`).
+- **Programme** : `programme/nuit.py`, lancé par la tâche « Horaires RER et Transilien » (`.github/workflows/nuit.yml`),
+  à 22 h 33 et 23 h 33 (heure d'hiver), puis à 3 h 43, 4 h 43, 5 h 43, 6 h 43, 9 h 37, 12 h 37 et 15 h 37 (GitHub les
+  lance en ce moment avec 5 h 40 à 7 h 30 de retard). Le fichier Transilien ne change qu'une fois par semaine : le
+  jour est publié dès le premier passage après minuit, et republié si le fichier change dans la journée.
+- **Garde-fou** : un fichier dont un jour à venir (J+2 et au-delà) a moins de 20 % des trains d'un jour habituel, ou a
+  perdu plus de 20 % de ses trains depuis la publication précédente, n'est pas publié ; la tâche échoue (courriel de
+  GitHub) et la publication précédente reste en ligne. Lancement à la main : « forcer » publie sans contrôle,
+  « essai » prépare et contrôle sans rien publier.
 - **Publication** : branche `pages`, remplacée à chaque fois par un seul enregistrement (rien ne s'accumule).
 - **Page de contrôle** : `index.html` de la publication (passages d'une gare, arrêts d'un train).
 

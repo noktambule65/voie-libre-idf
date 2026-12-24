@@ -25,9 +25,16 @@ Publié pour la veille (trains après minuit), aujourd'hui et les 7 jours suivan
      {autre code d'une gare: son code principal} (une gare à plusieurs codes, pour ne compter ses trains qu'une fois) ;
   etat.json : état de la publication (avec les arrêts restés sans code UIC, s'il y en a).
 
-Options : --sans-publier (prépare seulement) ; essai sans réseau : VLI_GTFS_FICHIER, VLI_TRANS_FICHIER.
+Quand publier (passages du soir et de la nuit, puis rattrapages) : le fichier Transilien de la SNCF ne change qu'une
+fois par semaine. Le jour J est donc publié dès le premier passage après minuit ; si le fichier change ensuite dans la
+journée, le passage suivant republie. Garde-fou : un fichier dont les jours à venir (J+2 et au-delà) sont presque vides,
+ou ont perdu plus de 20 % de leurs trains, n'est jamais publié ; la publication précédente reste en ligne.
+VLI_FORCER=true (lancement à la main) : publie sans contrôle. État de la publication en ligne :
+<dossier d'état>/precedent.json (copié par la tâche de nuit).
+
+Options : --sans-publier (prépare et contrôle seulement) ; essai sans réseau : VLI_GTFS_FICHIER, VLI_TRANS_FICHIER.
 """
-import csv, gzip, io, json, os, re, shutil, subprocess, sys, time, urllib.request, zipfile
+import csv, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, time, urllib.request, zipfile
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -41,6 +48,8 @@ JOURS = 8                       # aujourd'hui + 7 jours (plus la veille)
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 ETAT = os.environ.get("VLI_ETAT") or "/tmp/voie-libre-idf"
+PERTE_MAX = 0.20     # garde-fou : un jour à venir (J+2 et au-delà) qui perd plus de 20 % de ses trains
+PART_MIN = 0.20      # garde-fou : un jour à venir avec moins de 20 % des trains d'un jour habituel
 
 
 def maintenant():
@@ -69,6 +78,51 @@ def telecharger(url, essais=3):
 def lire_fichier(var, url):
     f = os.environ.get(var)
     return open(f, "rb").read() if f else telecharger(url)
+
+
+def precedente():
+    """État de la publication en ligne (etat.json copié par la tâche de nuit) ; {} s'il n'y en a pas."""
+    try:
+        with open(os.path.join(ETAT, "precedent.json"), encoding="utf-8") as f:
+            p = json.load(f)
+        return p if isinstance(p, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def decider(prec, auj, empreinte, forcer=False):
+    """(« publier » ou « rien », raison). Le fichier Transilien change une fois par semaine : publication du jour dès
+    le premier passage, puis republication seulement si le fichier a changé depuis."""
+    if forcer: return "publier", "publication demandée à la main (sans contrôle)"
+    if not str(prec.get("publie", "")).startswith(auj): return "publier", f"publication du {auj}"
+    if prec.get("empreinte") and prec["empreinte"] != empreinte:
+        return "publier", f"le fichier Transilien a changé depuis la publication du jour : republication du {auj}"
+    return "rien", f"publication du {auj} déjà faite"
+
+
+def controler(prec, comptes, auj):
+    """Garde-fou contre un fichier défectueux (tronqué, presque vide…) : raison de refuser, ou None. Contrôle les
+    jours à partir de J+2 seulement (le jour même et le lendemain peuvent changer beaucoup : grève, travaux)."""
+    j2 = (datetime.strptime(auj, "%Y-%m-%d").date() + timedelta(days=2)).isoformat()
+    base = sorted(n for d, n in comptes.items() if d >= auj)
+    jours = sorted(d for d in comptes if d >= j2)
+    if not base or not jours: return "aucun jour à venir dans le fichier"
+    habituel = base[len(base) // 2]
+    for d in jours:
+        if comptes[d] < PART_MIN * habituel:
+            return f"le {d} n'a que {comptes[d]} trains, contre {habituel} un jour habituel"
+    avant = ((prec.get("fichier") or {}).get("trains_par_jour") or {}) if isinstance(prec.get("fichier"), dict) else {}
+    for d in jours:
+        if isinstance(avant.get(d), int) and comptes[d] < (1 - PERTE_MAX) * avant[d]:
+            return f"le {d} passe de {avant[d]} à {comptes[d]} trains depuis la publication précédente"
+    return None
+
+
+def sortie(cle, valeur):
+    """Résultat pour les étapes suivantes de la tâche GitHub (rien en dehors de GitHub)."""
+    f = os.environ.get("GITHUB_OUTPUT")
+    if f:
+        with open(f, "a", encoding="utf-8") as fh: fh.write(f"{cle}={valeur}\n")
 
 
 def numero(n):
@@ -117,9 +171,8 @@ def lire_transcodification():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-def horaires(dates):
+def horaires(dates, z):
     """Trains RER et Transilien (et cars de remplacement) de chaque date, avec les codes UIC de leurs arrêts."""
-    z = zipfile.ZipFile(io.BytesIO(lire_fichier("VLI_GTFS_FICHIER", URL_GTFS)))
     lire = lambda n: (csv.DictReader(io.TextIOWrapper(z.open(n), encoding="utf-8-sig")) if n in z.namelist() else iter(()))
     zone = lire_transcodification()
     agences = {r.get("agency_id", ""): (r.get("agency_name") or "").strip() for r in lire("agency.txt")}
@@ -221,9 +274,11 @@ def ecrire(chemin, obj):
     with open(chemin, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
 
 
-def preparer(auj, site):
+def preparer(auj, site, z, empreinte):
+    """Prépare la publication dans le dossier site ; renvoie trains du jour, codes de gares, arrêts sans code UIC et
+    trains par date (pour le garde-fou)."""
     dates = [datetime.strptime(auj, "%Y-%m-%d").date() + timedelta(days=i) for i in range(-1, JOURS)]
-    par_date, infos, passages, noms, car_seul, autres, sans_code, fichier = horaires(dates)
+    par_date, infos, passages, noms, car_seul, autres, sans_code, fichier = horaires(dates, z)
     nom = lambda u: noms.get(u, u)
     shutil.rmtree(site, ignore_errors=True); os.makedirs(site)
     shutil.copy(os.path.join(RACINE, "site", "index.html"), site)
@@ -250,8 +305,9 @@ def preparer(auj, site):
     ntrains = fichier["trains_par_jour"].get(auj, 0)
     ecrire(os.path.join(site, "etat.json"), {"publie": maintenant().strftime("%Y-%m-%d %H:%M"), "trains": ntrains,
                                              "gares": len(passages), "dates": [d.isoformat() for d in dates],
-                                             "fichier": fichier, "sans_code": sorted(sans_code)})
-    return ntrains, len(passages), sans_code
+                                             "fichier": fichier, "sans_code": sorted(sans_code), "empreinte": empreinte})
+    comptes = {d.isoformat(): fichier["trains_par_jour"].get(d.isoformat(), 0) for d in dates}
+    return ntrains, len(passages), sans_code, comptes
 
 
 def publier(site):
@@ -270,17 +326,36 @@ def publier(site):
 
 def main():
     auj = maintenant().date().isoformat()
+    essai_seul = "--sans-publier" in sys.argv
+    forcer = os.environ.get("VLI_FORCER", "").strip().lower() == "true"
+    prec = precedente()
     site = os.path.join(ETAT, "site")
     try:
-        nt, ng, sc = preparer(auj, site)
+        brut = lire_fichier("VLI_GTFS_FICHIER", URL_GTFS)
+        z = zipfile.ZipFile(io.BytesIO(brut))
+    except Exception as e:
+        journal(f"fichier Transilien illisible : {e}"); return 1
+    empreinte = hashlib.sha256(brut).hexdigest()[:16]
+    choix, raison = decider(prec, auj, empreinte, forcer)
+    journal(raison)
+    if choix != "publier" and not essai_seul:
+        sortie("etat", choix); return 0
+    try:
+        nt, ng, sc, comptes = preparer(auj, site, z, empreinte)
     except Exception as e:
         journal(f"préparation impossible : {e}"); return 1
     journal(f"{nt} trains, {ng} codes de gares" + (f" ; arrêts sans code UIC : {', '.join(sorted(sc))}" if sc else ""))
-    if "--sans-publier" in sys.argv: return 0
+    defaut = None if forcer else controler(prec, comptes, auj)
+    if defaut:
+        journal(f"fichier Transilien suspect, rien n'est publié (la publication précédente reste en ligne) : {defaut}")
+        return 2
+    if essai_seul:
+        journal(f"essai sans publier, contrôles passés (décision normale : {choix})"); sortie("etat", "essai"); return 0
     try:
         publier(site); journal("publié")
     except Exception as e:
         journal(str(e)); return 1
+    sortie("etat", "publie")
     return 0
 
 
