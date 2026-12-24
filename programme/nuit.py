@@ -21,7 +21,8 @@ Publié pour la veille (trains après minuit), aujourd'hui et les 7 jours suivan
       "m":{numéro: mission}, "g":{code: nom}, "r":[simples arrêts de car], "a":{autre code: code des arrêts}}
      un train à deux numéros (« 128620-128621 ») figure sous ses deux numéros et sous le numéro double (dans le
      fichier de son premier numéro).
-  gares.json : nom de chaque code ; trafic.json : nombre moyen de trains par jour à chaque code ;
+  gares.json : nom de chaque code ; trafic.json : nombre moyen de trains par jour à chaque code, et « a » :
+     {autre code d'une gare: son code principal} (une gare à plusieurs codes, pour ne compter ses trains qu'une fois) ;
   etat.json : état de la publication (avec les arrêts restés sans code UIC, s'il y en a).
 
 Options : --sans-publier (prépare seulement) ; essai sans réseau : VLI_GTFS_FICHIER, VLI_TRANS_FICHIER.
@@ -244,7 +245,8 @@ def preparer(auj, site):
     ecrire(os.path.join(site, "gares.json"), {u: nom(u) for u in sorted(passages)})
     jours_t = sorted(dates)[1:]
     ecrire(os.path.join(site, "trafic.json"), {"v": 1, "maj": auj, "t": {
-        u: round(sum(len(passages[u].get(d.isoformat(), [])) for d in jours_t) / len(jours_t)) for u in sorted(passages)}})
+        u: round(sum(len(passages[u].get(d.isoformat(), [])) for d in jours_t) / len(jours_t)) for u in sorted(passages)},
+        "a": {a: b for a, b in sorted(autres.items()) if a in passages and b in passages}})
     ntrains = fichier["trains_par_jour"].get(auj, 0)
     ecrire(os.path.join(site, "etat.json"), {"publie": maintenant().strftime("%Y-%m-%d %H:%M"), "trains": ntrains,
                                              "gares": len(passages), "dates": [d.isoformat() for d in dates],
