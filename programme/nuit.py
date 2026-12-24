@@ -336,6 +336,8 @@ def main():
     except Exception as e:
         journal(f"fichier Transilien illisible : {e}"); return 1
     empreinte = hashlib.sha256(brut).hexdigest()[:16]
+    journal(f"fichier Transilien de {len(brut) // 1024} Ko, empreinte {empreinte}"
+            + (f" (publication en ligne : {prec.get('publie')}, empreinte {prec.get('empreinte') or 'non notée'})" if prec else ""))
     choix, raison = decider(prec, auj, empreinte, forcer)
     journal(raison)
     if choix != "publier" and not essai_seul:
@@ -350,6 +352,7 @@ def main():
         journal(f"fichier Transilien suspect, rien n'est publié (la publication précédente reste en ligne) : {defaut}")
         return 2
     if essai_seul:
+        journal("trains par jour : " + ", ".join(f"{d[5:]} {n}" for d, n in comptes.items()))
         journal(f"essai sans publier, contrôles passés (décision normale : {choix})"); sortie("etat", "essai"); return 0
     try:
         publier(site); journal("publié")
