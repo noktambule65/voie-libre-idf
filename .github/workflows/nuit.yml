@@ -2,8 +2,9 @@
 # la branche « pages », servie par GitHub Pages et lue par Voie libre (en plus des trains et cars TER de
 # voie-libre-donnees). Le fichier Transilien de la SNCF ne change qu'une fois par semaine : le jour est publié dès le
 # premier passage après minuit ; si le fichier change dans la journée, le passage suivant republie. Garde-fou : un
-# fichier dont les jours à venir sont presque vides ou amputés n'est jamais publié (la publication précédente reste
-# en ligne). En cas d'échec, un nouvel essai 5 minutes plus tard dans la même tâche.
+# fichier dont un jour de la période n'a aucun train ni car n'est jamais publié (la publication précédente reste en
+# ligne) ; une forte baisse (grève, intempéries, travaux) est publiée et seulement signalée. En cas d'échec, un nouvel
+# essai 5 minutes plus tard dans la même tâche.
 name: Horaires RER et Transilien
 on:
   schedule:

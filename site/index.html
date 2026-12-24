@@ -105,7 +105,9 @@ $('train').addEventListener('keydown',e=>{if(e.key==='Enter')voirTrain();});
   try{
     [ETAT,GARES]=await Promise.all([json('etat.json'),json('gares.json')]);
     const sc=(ETAT.sans_code||[]).length;
-    $('etat').textContent=`Publié le ${quand(ETAT.publie)} · ${ETAT.trains} trains et cars aujourd'hui · ${ETAT.gares} codes de gares`+(sc?` · ${sc} arrêt${sc>1?'s':''} sans code UIC`:'');
+    $('etat').textContent=`Publié le ${quand(ETAT.publie)} · ${ETAT.trains} trains et cars aujourd'hui · ${ETAT.gares} codes de gares`+(sc?` · ${sc} arrêt${sc>1?'s':''} sans code UIC`:'')
+      +(ETAT.baisses&&Object.keys(ETAT.baisses).length?' · forte baisse depuis la publication précédente : '+Object.entries(ETAT.baisses)
+        .map(([d,v])=>d.slice(8)+'/'+d.slice(5,7)+' '+Math.round(100*(v[1]-v[0])/v[0])+' %').join(', '):'');
     remplirJours($('jourG')); remplirJours($('jourT'));
     let u='87758607'; try{u=localStorage.getItem('vli-gare')||u;}catch(e){}
     voirGare(u);

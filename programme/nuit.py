@@ -27,8 +27,10 @@ Publié pour la veille (trains après minuit), aujourd'hui et les 7 jours suivan
 
 Quand publier (passages du soir et de la nuit, puis rattrapages) : le fichier Transilien de la SNCF ne change qu'une
 fois par semaine. Le jour J est donc publié dès le premier passage après minuit ; si le fichier change ensuite dans la
-journée, le passage suivant republie. Garde-fou : un fichier dont les jours à venir (J+2 et au-delà) sont presque vides,
-ou ont perdu plus de 20 % de leurs trains, n'est jamais publié ; la publication précédente reste en ligne.
+journée, le passage suivant republie. Garde-fou : un fichier dont un jour de la période (aujourd'hui et les 7 jours
+suivants) n'a aucun train ni car n'est jamais publié (fichier qui s'arrête trop tôt ou presque vide) ; la publication
+précédente reste en ligne. Une baisse, même très forte (grève longue, intempéries, travaux), est publiée : elle est
+seulement signalée dans le journal et sur la page de contrôle (« baisses » dans etat.json).
 VLI_FORCER=true (lancement à la main) : publie sans contrôle. État de la publication en ligne :
 <dossier d'état>/precedent.json (copié par la tâche de nuit).
 
@@ -48,8 +50,7 @@ JOURS = 8                       # aujourd'hui + 7 jours (plus la veille)
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 ETAT = os.environ.get("VLI_ETAT") or "/tmp/voie-libre-idf"
-PERTE_MAX = 0.20     # garde-fou : un jour à venir (J+2 et au-delà) qui perd plus de 20 % de ses trains
-PART_MIN = 0.20      # garde-fou : un jour à venir avec moins de 20 % des trains d'un jour habituel
+BAISSE_SIGNALEE = 0.10   # jour qui perd plus de 10 % de ses trains : publié quand même, mais signalé
 
 
 def maintenant():
@@ -100,22 +101,29 @@ def decider(prec, auj, empreinte, forcer=False):
     return "rien", f"publication du {auj} déjà faite"
 
 
-def controler(prec, comptes, auj):
-    """Garde-fou contre un fichier défectueux (tronqué, presque vide…) : raison de refuser, ou None. Contrôle les
-    jours à partir de J+2 seulement (le jour même et le lendemain peuvent changer beaucoup : grève, travaux)."""
-    j2 = (datetime.strptime(auj, "%Y-%m-%d").date() + timedelta(days=2)).isoformat()
-    base = sorted(n for d, n in comptes.items() if d >= auj)
-    jours = sorted(d for d in comptes if d >= j2)
-    if not base or not jours: return "aucun jour à venir dans le fichier"
-    habituel = base[len(base) // 2]
-    for d in jours:
-        if comptes[d] < PART_MIN * habituel:
-            return f"le {d} n'a que {comptes[d]} trains, contre {habituel} un jour habituel"
-    avant = ((prec.get("fichier") or {}).get("trains_par_jour") or {}) if isinstance(prec.get("fichier"), dict) else {}
-    for d in jours:
-        if isinstance(avant.get(d), int) and comptes[d] < (1 - PERTE_MAX) * avant[d]:
-            return f"le {d} passe de {avant[d]} à {comptes[d]} trains depuis la publication précédente"
+def controler(comptes, auj):
+    """Garde-fou : raison de refuser le fichier, ou None. Seul cas refusé : un jour de la période (aujourd'hui et les
+    7 jours suivants) sans aucun train ni car, signe d'un fichier qui s'arrête trop tôt ou presque vide. Une baisse,
+    même très forte (grève longue, intempéries, travaux), n'est jamais refusée (voir baisses)."""
+    j0 = datetime.strptime(auj, "%Y-%m-%d").date()
+    for i in range(JOURS):
+        d = (j0 + timedelta(days=i)).isoformat()
+        if not comptes.get(d):
+            return f"aucun train ni car le {d} : fichier Transilien incomplet"
     return None
+
+
+def baisses(prec, comptes, auj):
+    """Jours, à partir d'aujourd'hui, qui ont perdu plus de 10 % de leurs trains depuis la publication précédente :
+    {date: [avant, après]}. Publiés quand même, seulement signalés."""
+    avant = ((prec.get("fichier") or {}).get("trains_par_jour") or {}) if isinstance(prec.get("fichier"), dict) else {}
+    return {d: [avant[d], n] for d, n in sorted(comptes.items())
+            if d >= auj and isinstance(avant.get(d), int) and avant[d] > 0 and n < (1 - BAISSE_SIGNALEE) * avant[d]}
+
+
+def texte_baisses(b):
+    """« 28/12 : 4039 → 2100 trains (-48 %) » pour chaque jour en baisse."""
+    return ", ".join(f"{d[8:]}/{d[5:7]} : {a} → {n} trains ({round(100 * (n - a) / a)} %)" for d, (a, n) in b.items())
 
 
 def sortie(cle, valeur):
@@ -347,10 +355,18 @@ def main():
     except Exception as e:
         journal(f"préparation impossible : {e}"); return 1
     journal(f"{nt} trains, {ng} codes de gares" + (f" ; arrêts sans code UIC : {', '.join(sorted(sc))}" if sc else ""))
-    defaut = None if forcer else controler(prec, comptes, auj)
+    defaut = None if forcer else controler(comptes, auj)
     if defaut:
-        journal(f"fichier Transilien suspect, rien n'est publié (la publication précédente reste en ligne) : {defaut}")
+        journal(f"fichier Transilien refusé, rien n'est publié (la publication précédente reste en ligne) : {defaut}")
         return 2
+    signal = baisses(prec, comptes, auj)
+    if signal:
+        journal("forte baisse du nombre de trains, publiée telle quelle (grève, intempéries, travaux ?) : "
+                + texte_baisses(signal))
+        p = os.path.join(site, "etat.json")
+        with open(p, encoding="utf-8") as f: e = json.load(f)
+        e["baisses"] = signal
+        ecrire(p, e)
     if essai_seul:
         journal("trains par jour : " + ", ".join(f"{d[5:]} {n}" for d, n in comptes.items()))
         journal(f"essai sans publier, contrôles passés (décision normale : {choix})"); sortie("etat", "essai"); return 0
