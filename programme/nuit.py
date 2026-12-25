@@ -133,6 +133,12 @@ def sortie(cle, valeur):
         with open(f, "a", encoding="utf-8") as fh: fh.write(f"{cle}={valeur}\n")
 
 
+def noter(texte):
+    """Décision de ce passage, en une ligne : la tâche GitHub l'affiche dans le nom de sa dernière étape, que la page de
+    contrôle lit sur l'API publique de GitHub (le dernier essai du passage l'emporte)."""
+    sortie("note", " ".join(str(texte).split())[:200])
+
+
 def numero(n):
     """Numéro sans zéros de tête (« 008580 » → « 8580 ») ; les codes de mission (KANE18) restent tels quels."""
     n = (n or "").strip()
@@ -342,22 +348,24 @@ def main():
         brut = lire_fichier("VLI_GTFS_FICHIER", URL_GTFS)
         z = zipfile.ZipFile(io.BytesIO(brut))
     except Exception as e:
-        journal(f"fichier Transilien illisible : {e}"); return 1
+        journal(f"fichier Transilien illisible : {e}"); noter(f"échec : fichier Transilien illisible ({e})"); return 1
     empreinte = hashlib.sha256(brut).hexdigest()[:16]
     journal(f"fichier Transilien de {len(brut) // 1024} Ko, empreinte {empreinte}"
             + (f" (publication en ligne : {prec.get('publie')}, empreinte {prec.get('empreinte') or 'non notée'})" if prec else ""))
     choix, raison = decider(prec, auj, empreinte, forcer)
     journal(raison)
     if choix != "publier" and not essai_seul:
+        noter("rien à faire : " + raison)
         sortie("etat", choix); return 0
     try:
         nt, ng, sc, comptes = preparer(auj, site, z, empreinte)
     except Exception as e:
-        journal(f"préparation impossible : {e}"); return 1
+        journal(f"préparation impossible : {e}"); noter(f"échec : préparation impossible ({e})"); return 1
     journal(f"{nt} trains, {ng} codes de gares" + (f" ; arrêts sans code UIC : {', '.join(sorted(sc))}" if sc else ""))
     defaut = None if forcer else controler(comptes, auj)
     if defaut:
         journal(f"fichier Transilien refusé, rien n'est publié (la publication précédente reste en ligne) : {defaut}")
+        noter(f"refusé par les garde-fous : {defaut} (la publication précédente reste en ligne)")
         return 2
     signal = baisses(prec, comptes, auj)
     if signal:
@@ -369,11 +377,16 @@ def main():
         ecrire(p, e)
     if essai_seul:
         journal("trains par jour : " + ", ".join(f"{d[5:]} {n}" for d, n in comptes.items()))
-        journal(f"essai sans publier, contrôles passés (décision normale : {choix})"); sortie("etat", "essai"); return 0
+        journal(f"essai sans publier, contrôles passés (décision normale : {choix})")
+        noter(f"essai sans publier, contrôles passés (décision normale : {choix}) · {comptes.get(auj, 0)} trains RER et Transilien aujourd’hui")
+        sortie("etat", "essai"); return 0
     try:
         publier(site); journal("publié")
     except Exception as e:
-        journal(str(e)); return 1
+        journal(str(e)); noter(f"échec de la publication ({e})"); return 1
+    noter(("republié (fichier Transilien changé dans la journée)" if "a changé" in raison else "publié")
+          + (" à la main" if forcer else "") + f" · {comptes.get(auj, 0)} trains RER et Transilien aujourd’hui"
+          + (" · forte baisse signalée" if signal else ""))
     sortie("etat", "publie")
     return 0
 

@@ -80,3 +80,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/nuit.yml/enable" || true
+      # Décision de ce passage, écrite dans le nom de cette étape : la page de contrôle la lit sur l'API publique de
+      # GitHub, sans jeton (note du programme, publication du jour déjà faite, ou échec sans note)
+      - name: "Décision : ${{ steps.publi.outputs.note || (steps.publi.outcome == 'failure' && 'échec du programme, sans note (voir le journal)') || 'aucune décision notée' }}"
+        if: always()
+        run: echo "Décision notée dans le nom de cette étape (lue par la page de contrôle)."
