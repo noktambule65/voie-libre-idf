@@ -45,7 +45,7 @@ jobs:
       VLI_ETAT: /tmp/voie-libre-idf
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # état de la publication en ligne (empreinte du fichier Transilien utilisé, trains par jour…), lu par le programme,
       # qui décide : publier le jour, republier si le fichier a changé, ou ne rien faire
       - name: État de la publication en ligne
